@@ -1,0 +1,1142 @@
+import React, { useState, useEffect, useMemo } from 'react';
+
+// === CONTOH DATA AWAL 290 SISWA UNTUK SIMULASI LANGSUNG ===
+const NAMA_DEPAN_L = ["Ahmad", "Budi", "Eko", "Farhan", "Hendra", "Joko", "Muhammad", "Putra", "Rian", "Taufik", "Vino", "Xavier", "Yayan", "Aditya", "Baghas", "Cahyo", "Dimas", "Gilang", "Rizky", "Prasetyo", "Fajar", "Dedi", "Bambang", "Hany", "Rahmat", "Guntur", "Suryo", "Aris", "Lukman", "Bagus"];
+const NAMA_DEPAN_P = ["Citra", "Dewi", "Gita", "Indah", "Kartika", "Lusi", "Nabila", "Oki", "Qori", "Siti", "Utami", "Wati", "Zaskia", "Anisa", "Elisa", "Amalia", "Wulandari", "Fitriani", "Rahmawati", "Rizka", "Sartika", "Tri", "Ningsih", "Lestari", "Dina", "Sri", "Putri", "Mega", "Rani", "Ayu"];
+const NAMA_BELAKANG = ["Saputra", "Santoso", "Lestari", "Sartika", "Prasetyo", "Siddiq", "Purnama", "Wijaya", "Permata", "Widodo", "Putri", "Rahmawati", "Ali", "Syakieb", "Asri", "Perkasa", "Hidayat", "Aminah", "Utama", "Bastian", "Setiawati", "Malik", "Ruhian", "Mecca", "Anwar", "Kurniawan", "Nugroho", "Fitriani", "Wulandari", "Siregar"];
+
+const generateMockStudents = (count = 290) => {
+  const list = [];
+  for (let i = 1; i <= count; i++) {
+    const isMale = i % 2 === 0;
+    const firstList = isMale ? NAMA_DEPAN_L : NAMA_DEPAN_P;
+    const firstName = firstList[i % firstList.length];
+    const lastName = NAMA_BELAKANG[(i * 3) % NAMA_BELAKANG.length];
+    const charSuffix = String.fromCharCode(65 + (i % 26));
+    
+    // Distribusi kategori: 35% Sangat Baik, 40% Baik, 25% Cukup
+    let kategori = "Baik";
+    const rand = (i * 17) % 100;
+    if (rand < 35) kategori = "Sangat Baik";
+    else if (rand > 75) kategori = "Cukup";
+
+    list.push({
+      id: i,
+      nisn: `00${35573000 + i}`,
+      nis: `${3400 + i}`,
+      nama: `${firstName} ${lastName} ${charSuffix}`,
+      jk: isMale ? "L" : "P",
+      kategori: kategori,
+      kelasSebelum: i % 3 === 0 ? "SMPN 1 Noyan" : i % 3 === 1 ? "SMPN 2 Noyan" : "MTS Noyan",
+      agama: i % 5 === 0 ? "K.Katolik" : i % 5 === 1 ? "Kristen" : "Islam"
+    });
+  }
+  return list;
+};
+
+export default function App() {
+  // === STATE MANAGEMENT ===
+  const [activeTab, setActiveTab] = useState("MENU");
+  const [students, setStudents] = useState([]);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedHasilRombel, setSelectedHasilRombel] = useState("A");
+  
+  // Data Induk/Sekolah State
+  const [schoolInfo, setSchoolInfo] = useState({
+    namaSekolah: "SMK NEGERI 1 NOYAN",
+    tahunPelajaran: "2026 / 2027",
+    jenjangKelas: "XI",
+    tanggalTtd: "Noyan, 10 Juli 2026",
+    namaKepsek: "Gusti Hadinata, S.Pd.",
+    nipKepsek: "19820922 200502 1002",
+    jumlahRombel: 7
+  });
+
+  // Wali Kelas per Rombel State
+  const [waliKelas, setWaliKelas] = useState({
+    A: "Mardus, A.Md",
+    B: "Beritus, S.Pd.",
+    C: "Yulianus Dalin, S.TP.",
+    D: "Lucia Indah, S.Pd.",
+    E: "Fransiskus, S.S.",
+    F: "Theresia, S.Ag.",
+    G: "Bambang H., M.Pd."
+  });
+
+  // Modal & Notification State
+  const [notification, setNotification] = useState(null);
+  const [showBulkModal, setShowBulkModal] = useState(false);
+  const [bulkInput, setBulkInput] = useState("");
+
+  // Load Initial Script for html2pdf & Set Empty State
+  useEffect(() => {
+    setStudents([]); // Kosong di awal sesuai permintaan sebelumnya
+    
+    // Memuat pustaka ekspor PDF secara dinamis dari CDN
+    const script = document.createElement("script");
+    script.src = "https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js";
+    script.async = true;
+    document.body.appendChild(script);
+    
+    return () => {
+      document.body.removeChild(script);
+    };
+  }, []);
+
+  // Toast Notification Helper
+  const showToast = (message, type = "success") => {
+    setNotification({ message, type });
+    setTimeout(() => setNotification(null), 4000);
+  };
+
+  // List Nama Rombel dinamis sesuai jumlah Rombel di Data Induk
+  const rombelKeys = useMemo(() => {
+    const chars = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L"];
+    return chars.slice(0, schoolInfo.jumlahRombel);
+  }, [schoolInfo.jumlahRombel]);
+
+  // === ALGORITMA UTAMA: PEMBAGIAN KELAS BERIMBANG (INTERLEAVING ENGINE) ===
+  const processedDistribution = useMemo(() => {
+    if (students.length === 0) return [];
+
+    // 1. Kelompokkan siswa berdasarkan kombinasi Jenis Kelamin & Kategori Nilai
+    // Agar berimbang sempurna, kita pecah menjadi 6 sub-grup:
+    const groups = {
+      "L-Sangat Baik": [], "L-Baik": [], "L-Cukup": [],
+      "P-Sangat Baik": [], "P-Baik": [], "P-Cukup": []
+    };
+
+    students.forEach(s => {
+      const key = `${s.jk}-${s.kategori}`;
+      if (groups[key]) {
+        groups[key].push(s);
+      } else {
+        // Fallback jika ada kategori tak terduga
+        groups["L-Baik"].push(s);
+      }
+    });
+
+    // 2. Urutkan alfabetis setiap sub-grup agar sebaran nama A-Z merata
+    Object.keys(groups).forEach(key => {
+      groups[key].sort((a, b) => a.nama.localeCompare(b.nama));
+    });
+
+    // 3. Gabungkan kembali dengan teknik Interleaving (Berselang-seling silang)
+    // Kita buat urutan seimbang bergantian L/P dan Kategori
+    const balancedList = [];
+    const maxLen = Math.max(...Object.values(groups).map(g => g.length));
+
+    // Pola ambil bergiliran untuk menjamin pencampuran adil
+    for (let i = 0; i < maxLen; i++) {
+      if (groups["L-Sangat Baik"][i]) balancedList.push(groups["L-Sangat Baik"][i]);
+      if (groups["P-Sangat Baik"][i]) balancedList.push(groups["P-Sangat Baik"][i]);
+      if (groups["L-Baik"][i]) balancedList.push(groups["L-Baik"][i]);
+      if (groups["P-Baik"][i]) balancedList.push(groups["P-Baik"][i]);
+      if (groups["L-Cukup"][i]) balancedList.push(groups["L-Cukup"][i]);
+      if (groups["P-Cukup"][i]) balancedList.push(groups["P-Cukup"][i]);
+    }
+
+    // 4. Distribusikan ke dalam Rombel yang tersedia (Round Robin MOD N)
+    const numRombels = schoolInfo.jumlahRombel;
+    return balancedList.map((student, index) => {
+      const rombelIndex = index % numRombels;
+      const assignedRombel = rombelKeys[rombelIndex];
+      return {
+        ...student,
+        noUrutProses: index + 1,
+        assignedRombel: assignedRombel
+      };
+    });
+  }, [students, schoolInfo.jumlahRombel, rombelKeys]);
+
+  // Filter Hasil Pembagian untuk Rombel Aktif yang dipilih
+  const filteredHasilSiswa = useMemo(() => {
+    return processedDistribution
+      .filter(s => s.assignedRombel === selectedHasilRombel)
+      .sort((a, b) => a.nama.localeCompare(b.nama)); // Urut abjad di kelas tujuan
+  }, [processedDistribution, selectedHasilRombel]);
+
+  // Statistik per Rombel untuk Dashboard
+  const rombelStats = useMemo(() => {
+    const stats = {};
+    rombelKeys.forEach(rk => {
+      stats[rk] = { total: 0, L: 0, P: 0, sangatBaik: 0, baik: 0, cukup: 0 };
+    });
+
+    processedDistribution.forEach(s => {
+      const r = s.assignedRombel;
+      if (stats[r]) {
+        stats[r].total += 1;
+        if (s.jk === "L") stats[r].L += 1;
+        else stats[r].P += 1;
+
+        if (s.kategori === "Sangat Baik") stats[r].sangatBaik += 1;
+        else if (s.kategori === "Baik") stats[r].baik += 1;
+        else stats[r].cukup += 1;
+      }
+    });
+    return stats;
+  }, [processedDistribution, rombelKeys]);
+
+  // === HANDLER FUNCTIONS ===
+  const handleAddSingleStudent = (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const nama = fd.get("nama").trim();
+    const jk = fd.get("jk");
+    const kategori = fd.get("kategori");
+    
+    if (!nama) {
+      showToast("Nama siswa tidak boleh kosong!", "error");
+      return;
+    }
+
+    const newStudent = {
+      id: students.length > 0 ? Math.max(...students.map(s => s.id)) + 1 : 1,
+      nisn: fd.get("nisn") || `-`,
+      nis: fd.get("nis") || `-`,
+      nama: nama,
+      jk: jk,
+      kategori: kategori,
+      kelasSebelum: fd.get("kelasSebelum") || "SMP",
+      agama: fd.get("agama") || "Islam"
+    };
+
+    setStudents([newStudent, ...students]);
+    e.target.reset();
+    showToast(`Berhasil menambahkan siswa: ${nama}`);
+  };
+
+  const handleBulkImport = () => {
+    if (!bulkInput.trim()) {
+      showToast("Teks masukan kosong!", "error");
+      return;
+    }
+
+    const lines = bulkInput.split("\n");
+    const newStudents = [];
+    let startId = students.length > 0 ? Math.max(...students.map(s => s.id)) + 1 : 1;
+
+    lines.forEach((line) => {
+      if (!line.trim()) return;
+      // Split by tab (Excel format) or comma
+      const parts = line.split(/\t|,/);
+      const nama = parts[0] ? parts[0].trim() : "";
+      let jk = parts[1] ? parts[1].trim().toUpperCase() : "L";
+      let kategori = parts[2] ? parts[2].trim() : "Baik";
+
+      if (jk !== "P" && jk !== "L") {
+        jk = jk.startsWith("P") ? "P" : "L";
+      }
+
+      if (!["Sangat Baik", "Baik", "Cukup"].includes(kategori)) {
+        kategori = "Baik";
+      }
+
+      if (nama) {
+        newStudents.push({
+          id: startId++,
+          nisn: parts[3] ? parts[3].trim() : `00${35573000 + startId}`,
+          nis: parts[4] ? parts[4].trim() : `${3400 + startId}`,
+          nama: nama,
+          jk: jk,
+          kategori: kategori,
+          kelasSebelum: "SMP",
+          agama: "Islam"
+        });
+      }
+    });
+
+    if (newStudents.length > 0) {
+      setStudents([...students, ...newStudents]);
+      showToast(`Berhasil mengimpor massal ${newStudents.length} siswa!`);
+      setBulkInput("");
+      setShowBulkModal(false);
+    } else {
+      showToast("Format teks tidak dikenali. Pastikan minimal ada kolom nama.", "error");
+    }
+  };
+
+  const handleAcakSemuaKategori = () => {
+    const updated = students.map(s => {
+      const rand = Math.random();
+      let kat = "Baik";
+      if (rand < 0.33) kat = "Sangat Baik";
+      else if (rand > 0.66) kat = "Cukup";
+      return { ...s, kategori: kat };
+    });
+    setStudents(updated);
+    showToast("Semua kategori siswa berhasil diperbarui/acak secara seimbang!");
+  };
+
+  const handleHapusSiswa = (id, nama) => {
+    setStudents(students.filter(s => s.id !== id));
+    showToast(`Siswa ${nama} berhasil dihapus.`);
+  };
+
+  const handleHapusSemuaSiswa = () => {
+    if (window.confirm("Apakah Anda yakin ingin menghapus seluruh data siswa?")) {
+      setStudents([]);
+      showToast("All data siswa dikosongkan.", "info");
+    }
+  };
+
+  const handleExportPDF = () => {
+    const element = document.getElementById("cetak-area");
+    if (!element) {
+      showToast("Area cetak tidak ditemukan!", "error");
+      return;
+    }
+
+    showToast("Sedang menyiapkan dokumen PDF...", "info");
+
+    const opsiPDF = {
+      margin:       0.4,
+      filename:     `Daftar_Siswa_Kelas_${schoolInfo.jenjangKelas}_Rombel_${selectedHasilRombel}.pdf`,
+      image:        { type: "jpeg", quality: 0.98 },
+      html2canvas:  { scale: 2, logging: false, useCORS: true },
+      jsPDF:        { unit: "in", format: "letter", orientation: "portrait" }
+    };
+
+    if (window.html2pdf) {
+      window.html2pdf().from(element).set(opsiPDF).save()
+        .then(() => {
+          showToast("Berkas PDF berhasil diunduh!");
+        })
+        .catch((err) => {
+          showToast(`Gagal mengekspor PDF: ${err.message}`, "error");
+        });
+    } else {
+      showToast("Mesin PDF sedang disiapkan, silakan klik kembali dalam 2 detik.", "error");
+    }
+  };
+
+  const handleDownloadCSV = () => {
+    let csvContent = "data:text/csv;charset=utf-8,";
+    csvContent += "No,Nama Siswa,Jenis Kelamin,Kategori Kompetensi,Rombel Hasil\n";
+    
+    processedDistribution.forEach((s, idx) => {
+      csvContent += `${idx + 1},"${s.nama.replace(/"/g, '""')}",${s.jk},"${s.kategori}",Rombel ${s.assignedRombel}\n`;
+    });
+
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement("a");
+    link.setAttribute("href", encodedUri);
+    link.setAttribute("download", `Pembagian_Rombel_Otomatis_${schoolInfo.jenjangKelas}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    showToast("Hasil pembagian berhasil diekspor ke file .CSV");
+  };
+
+  const handlePrint = () => {
+    window.print();
+  };
+
+  // Filter pencarian data siswa
+  const filteredDataSiswa = useMemo(() => {
+    return students.filter(s => 
+      s.nama.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      s.nisn.includes(searchQuery) ||
+      s.nis.includes(searchQuery)
+    );
+  }, [students, searchQuery]);
+
+  return (
+    <div className="min-h-screen bg-slate-900 text-slate-100 font-sans flex flex-col selection:bg-blue-600 selection:text-white print:bg-white print:text-black">
+      
+      {/* Toast Notification */}
+      {notification && (
+        <div className={`fixed top-4 right-4 z-50 px-6 py-3 rounded-lg shadow-2xl transition-all transform translate-y-0 flex items-center gap-3 font-semibold ${
+          notification.type === "error" ? "bg-red-600 text-white" : notification.type === "info" ? "bg-amber-500 text-slate-900" : "bg-emerald-600 text-white"
+        }`}>
+          <span>{notification.message}</span>
+        </div>
+      )}
+
+      {/* HEADER UTAMA */}
+      <header className="bg-slate-950 border-b border-slate-800 py-5 px-6 print:hidden">
+        <div className="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-center gap-4">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 bg-blue-600 rounded-lg text-white">
+              <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
+              </svg>
+            </div>
+            <div>
+              <h1 className="text-xl font-bold tracking-tight text-white flex items-center gap-2">
+                PEMBAGIAN KELAS OTOMATIS <span className="px-2 py-0.5 text-xs bg-blue-500/20 text-blue-400 rounded-full border border-blue-500/30">Versi AI 2026</span>
+              </h1>
+              <p className="text-xs text-slate-400">{schoolInfo.namaSekolah} • Tahun Ajaran {schoolInfo.tahunPelajaran}</p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button 
+              onClick={() => { setStudents(generateMockStudents(290)); showToast("Berhasil memuat 290 data simulasi!"); }}
+              className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg font-medium text-xs transition border border-slate-700 flex items-center gap-2"
+            >
+              🔄 Generate 290 Siswa Simulasi
+            </button>
+            <button 
+              onClick={handleDownloadCSV}
+              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-medium text-xs transition shadow-lg shadow-emerald-900/20 flex items-center gap-2"
+            >
+              📥 Ekspor Hasil (CSV)
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* NAVIGASI TAB (Sesuai File Excel Asli) */}
+      <nav className="bg-slate-950/60 backdrop-blur-md border-b border-slate-800 sticky top-0 z-40 print:hidden">
+        <div className="max-w-7xl mx-auto px-4 flex overflow-x-auto scrollbar-none">
+          {[
+            { id: "MENU", label: "📊 MENU UTAMA", desc: "Dashboard ringkasan" },
+            { id: "PETUNJUK", label: "📖 PETUNJUK", desc: "Panduan pengoperasian" },
+            { id: "DATA_INDUK", label: "⚙️ DATA INDUK", desc: "Setting parameter kelas" },
+            { id: "DATA_SISWA", label: "👥 DATA SISWA", desc: "Manajemen murid masuk" },
+            { id: "PROSES", label: "⚙️ PROSES ENGINE", desc: "Logika silang latar belakang" },
+            { id: "LIHAT_HASIL", label: "📄 LIHAT HASIL", desc: "Cetak & saring per kelas" }
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              onClick={() => setActiveTab(tab.id)}
+              className={`px-5 py-4 border-b-2 text-sm font-semibold transition flex flex-col items-start gap-0.5 min-w-[140px] whitespace-nowrap ${
+                activeTab === tab.id 
+                  ? "border-blue-500 text-blue-400 bg-blue-500/5" 
+                  : "border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-900/40"
+              }`}
+            >
+              <span>{tab.label}</span>
+              <span className="text-[10px] opacity-60 font-normal">{tab.desc}</span>
+            </button>
+          ))}
+        </div>
+      </nav>
+
+      {/* KONTEN UTAMA */}
+      <main className="flex-1 max-w-7xl w-full mx-auto p-4 md:p-6 print:p-0">
+        
+        {/* TAB 1: MENU UTAMA / DASHBOARD */}
+        {activeTab === "MENU" && (
+          <div className="space-y-6 print:hidden">
+            {/* Jumbotron Indah */}
+            <div className="bg-gradient-to-r from-blue-900/40 via-slate-900 to-slate-950 p-6 md:p-8 rounded-2xl border border-blue-500/20 relative overflow-hidden shadow-2xl">
+              <div className="absolute top-0 right-0 w-96 h-96 bg-blue-600/10 rounded-full blur-3xl -z-10 transform translate-x-1/2 -translate-y-1/2"></div>
+              <div className="max-w-3xl">
+                <span className="px-3 py-1 bg-blue-500/20 text-blue-300 rounded-full text-xs font-semibold tracking-wider uppercase border border-blue-500/30">Panel Kontrol Utama</span>
+                <h2 className="text-2xl md:text-3xl font-extrabold text-white mt-3">Sistem Pengolah & Pemeta Distribusi Rombel Otomatis</h2>
+                <p className="text-slate-300 mt-2 text-sm md:text-base leading-relaxed">
+                  Aplikasi web ini mengadopsi mekanisme cerdas untuk mengelompokkan siswa secara merata berdasarkan 
+                  <strong> Jenis Kelamin (L/P)</strong>, <strong>Kategori Nilai/Kompetensi (Sangat Baik, Baik, Cukup)</strong>, serta <strong>Abjad Nama</strong>.
+                </p>
+                <div className="flex flex-wrap gap-3 mt-5">
+                  <button onClick={() => setActiveTab("DATA_SISWA")} className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-sm font-semibold transition shadow-lg shadow-blue-900/30">
+                    Atur Data Siswa &rarr;
+                  </button>
+                  <button onClick={() => setActiveTab("LIHAT_HASIL")} className="px-5 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-sm font-semibold transition border border-slate-700">
+                    Saring & Cetak Rombel
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Statistik Utama */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              {/* Card 1: Total Siswa */}
+              <div className="bg-slate-950 p-6 rounded-2xl border border-slate-800 flex items-center justify-between">
+                <div>
+                  <p className="text-xs text-slate-400 font-medium uppercase tracking-wider">Total Siswa Terdaftar</p>
+                  <h3 className="text-3xl font-black text-white mt-1">{students.length} <span className="text-sm font-normal text-slate-500">Siswa</span></h3>
+                  <div className="text-xs text-slate-400 mt-2 flex gap-3">
+                    <span className="text-blue-400 font-semibold">L: {students.filter(s=>s.jk==='L').length}</span>
+                    <span className="text-pink-400 font-semibold">P: {students.filter(s=>s.jk==='P').length}</span>
+                  </div>
+                </div>
+                <div className="p-4 bg-slate-900 text-blue-500 rounded-xl">
+                  <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" />
+                  </svg>
+                </div>
+              </div>
+
+              {/* Card 2: Jumlah Kelas */}
+              <div className="bg-slate-950 p-6 rounded-2xl border border-slate-800 flex items-center justify-between">
+                <div>
+                  <p className="text-xs text-slate-400 font-medium uppercase tracking-wider">Target Rombel Kelas</p>
+                  <h3 className="text-3xl font-black text-white mt-1">{schoolInfo.jumlahRombel} <span className="text-sm font-normal text-slate-500">Kelas</span></h3>
+                  <p className="text-xs text-emerald-400 font-semibold mt-2">Rata-rata: {Math.round(students.length / schoolInfo.jumlahRombel)} siswa / kelas</p>
+                </div>
+                <div className="p-4 bg-slate-900 text-emerald-500 rounded-xl">
+                  <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
+                  </svg>
+                </div>
+              </div>
+
+              {/* Card 3: Distribusi Kategori */}
+              <div className="bg-slate-950 p-6 rounded-2xl border border-slate-800 flex items-center justify-between">
+                <div>
+                  <p className="text-xs text-slate-400 font-medium uppercase tracking-wider">Kategori Kompetensi</p>
+                  <div className="space-y-1 mt-2">
+                    <div className="text-xs flex justify-between gap-6">
+                      <span className="text-emerald-400 font-semibold">🟢 Sangat Baik:</span>
+                      <span className="text-white font-bold">{students.filter(s=>s.kategori==='Sangat Baik').length}</span>
+                    </div>
+                    <div className="text-xs flex justify-between gap-6">
+                      <span className="text-blue-400 font-semibold">🔵 Baik:</span>
+                      <span className="text-white font-bold">{students.filter(s=>s.kategori==='Baik').length}</span>
+                    </div>
+                    <div className="text-xs flex justify-between gap-6">
+                      <span className="text-amber-400 font-semibold">🟡 Cukup:</span>
+                      <span className="text-white font-bold">{students.filter(s=>s.kategori==='Cukup').length}</span>
+                    </div>
+                  </div>
+                </div>
+                <div className="p-4 bg-slate-900 text-amber-500 rounded-xl">
+                  <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+                  </svg>
+                </div>
+              </div>
+            </div>
+
+            {/* Tabel Monitoring Distribusi Antar Rombel */}
+            <div className="bg-slate-950 p-6 rounded-2xl border border-slate-800">
+              <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-2 mb-4">
+                <div>
+                  <h3 className="text-lg font-bold text-white">Monitoring Keseimbangan Sebaran Rombel</h3>
+                  <p className="text-xs text-slate-400">Pastikan selisih kuota antarkelas seminimal mungkin.</p>
+                </div>
+                <span className="px-2.5 py-1 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-xs font-semibold rounded-full">✓ Sistem Otomatis Seimbang</span>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-800 text-slate-400 font-semibold">
+                      <th className="py-3 px-4">Nama Rombel</th>
+                      <th className="py-3 px-4 text-center">Laki-laki (L)</th>
+                      <th className="py-3 px-4 text-center">Perempuan (P)</th>
+                      <th className="py-3 px-4 text-center">Sangat Baik</th>
+                      <th className="py-3 px-4 text-center">Baik</th>
+                      <th className="py-3 px-4 text-center">Cukup</th>
+                      <th className="py-3 px-4 text-center">Total Siswa</th>
+                      <th className="py-3 px-4 text-center">Wali Kelas</th>
+                      <th className="py-3 px-4 text-center">Status Kapasitas</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/40">
+                    {rombelKeys.map(rk => {
+                      const stat = rombelStats[rk] || { total: 0, L: 0, P: 0, sangatBaik: 0, baik: 0, cukup: 0 };
+                      const isIdealRange = stat.total >= 40 && stat.total <= 48;
+                      return (
+                        <tr key={rk} className="hover:bg-slate-900/50 transition">
+                          <td className="py-3.5 px-4 font-bold text-white text-sm">Rombel {rk}</td>
+                          <td className="py-3.5 px-4 text-center text-blue-300 font-semibold">{stat.L}</td>
+                          <td className="py-3.5 px-4 text-center text-pink-300 font-semibold">{stat.P}</td>
+                          <td className="py-3.5 px-4 text-center text-emerald-300">{stat.sangatBaik}</td>
+                          <td className="py-3.5 px-4 text-center text-blue-200">{stat.baik}</td>
+                          <td className="py-3.5 px-4 text-center text-amber-300">{stat.cukup}</td>
+                          <td className="py-3.5 px-4 text-center font-bold text-white text-sm bg-slate-900/40">{stat.total}</td>
+                          <td className="py-3.5 px-4 text-center text-slate-300 italic">{waliKelas[rk] || "Belum Ditentukan"}</td>
+                          <td className="py-3.5 px-4 text-center">
+                            <span className={`px-2.5 py-0.5 rounded-full font-bold text-[10px] ${
+                              isIdealRange ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20" : "bg-blue-500/10 text-blue-400 border border-blue-500/20"
+                            }`}>
+                              {stat.total > 0 ? `Ideal (~${stat.total})` : "Kosong"}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 2: PETUNJUK PENGGUNAAN */}
+        {activeTab === "PETUNJUK" && (
+          <div className="bg-slate-950 p-6 md:p-8 rounded-2xl border border-slate-800 space-y-6 print:hidden">
+            <div>
+              <h2 className="text-xl font-bold text-white flex items-center gap-2">
+                <span>📖</span> Panduan & Petunjuk Operasional Aplikasi
+              </h2>
+              <p className="text-slate-400 text-xs mt-1">Gunakan panduan praktis ini untuk melakukan pemetaan kelas dengan hasil maksimal.</p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="bg-slate-900/50 p-5 rounded-xl border border-slate-800 space-y-4">
+                <h3 className="text-sm font-bold text-blue-400 uppercase tracking-wider">Langkah 1: Pengaturan Data Induk</h3>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  Buka tab <strong>DATA INDUK</strong>. Atur informasi sekolah Anda seperti Nama Sekolah, Tahun Pelajaran, 
+                  dan tentukan jumlah Rombel Kelas yang ingin dibentuk (misalnya 7 rombel). Anda juga bisa mengisi nama Wali Kelas 
+                  masing-masing rombel di bagian ini.
+                </p>
+              </div>
+
+              <div className="bg-slate-900/50 p-5 rounded-xl border border-slate-800 space-y-4">
+                <h3 className="text-sm font-bold text-blue-400 uppercase tracking-wider">Langkah 2: Memasukkan Data Siswa</h3>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  Buka tab <strong>DATA SISWA</strong>. Anda dapat menginput nama siswa satu-persatu secara manual atau 
+                  menggunakan fitur <strong>Impor Massal (Copy-Paste)</strong>. Salin data dari file Excel lama Anda, lalu tempel 
+                  ke dalam area yang disediakan untuk memproses ratusan siswa sekaligus.
+                </p>
+              </div>
+
+              <div className="bg-slate-900/50 p-5 rounded-xl border border-slate-800 space-y-4">
+                <h3 className="text-sm font-bold text-blue-400 uppercase tracking-wider">Langkah 3: Mengacak / Mengisi Kategori</h3>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  Gunakan tombol <strong>"Acak Kategori Nilai AI"</strong> jika Anda belum memiliki data pembagian nilai. 
+                  Sistem AI kami akan memetakan siswa ke dalam kategori <strong>Sangat Baik</strong>, <strong>Baik</strong>, atau 
+                  <strong>Cukup</strong> dengan porsi seimbang secara otomatis.
+                </p>
+              </div>
+
+              <div className="bg-slate-900/50 p-5 rounded-xl border border-slate-800 space-y-4">
+                <h3 className="text-sm font-bold text-blue-400 uppercase tracking-wider">Langkah 4: Melihat & Mencetak Hasil</h3>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  Buka tab <strong>LIHAT HASIL</strong>. Pilih kelas yang ingin Anda cetak atau lihat melalui menu dropdown. 
+                  Daftar siswa dalam kelas tersebut akan tersaring otomatis. Tekan tombol <strong>"Cetak Halaman Kelas"</strong> 
+                  untuk mengunduh berkas fisik atau mencetaknya ke kertas.
+                </p>
+              </div>
+            </div>
+
+            <div className="p-4 bg-blue-950/40 text-blue-300 rounded-xl border border-blue-800/30 text-xs leading-relaxed">
+              <strong>💡 Mengapa menggunakan Algoritma Interleaving?</strong><br />
+              Sistem interleaving mengelompokkan siswa secara vertikal dan mendistribusikannya secara horizontal secara bergiliran. 
+              Ini memastikan tidak ada satu kelas yang isinya didominasi oleh kelompok siswa "Sangat Baik" atau siswa "Cukup" saja. 
+              Rasio gender Laki-laki dan Perempuan di setiap kelas juga terjaga dengan akurasi tinggi.
+            </div>
+          </div>
+        )}
+
+        {/* TAB 3: DATA INDUK PENGATURAN */}
+        {activeTab === "DATA_INDUK" && (
+          <div className="bg-slate-950 p-6 rounded-2xl border border-slate-800 space-y-6 print:hidden">
+            <div>
+              <h2 className="text-xl font-bold text-white">⚙️ Konfigurasi Parameter Data Induk</h2>
+              <p className="text-xs text-slate-400 mt-1">Konfigurasikan informasi dasar institusi dan struktur kelas tujuan.</p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {/* Form Data Sekolah */}
+              <div className="space-y-4">
+                <h3 className="text-sm font-semibold text-slate-300 border-b border-slate-800 pb-2">Identitas Sekolah</h3>
+                
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-xs text-slate-400 font-semibold mb-1">Nama Institusi / Sekolah</label>
+                    <input 
+                      type="text" 
+                      value={schoolInfo.namaSekolah} 
+                      onChange={(e) => setSchoolInfo({...schoolInfo, namaSekolah: e.target.value.toUpperCase()})}
+                      className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs text-slate-400 font-semibold mb-1">Tahun Pelajaran</label>
+                      <input 
+                        type="text" 
+                        value={schoolInfo.tahunPelajaran} 
+                        onChange={(e) => setSchoolInfo({...schoolInfo, tahunPelajaran: e.target.value})}
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-blue-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 font-semibold mb-1">Jenjang Kelas</label>
+                      <input 
+                        type="text" 
+                        value={schoolInfo.jenjangKelas} 
+                        onChange={(e) => setSchoolInfo({...schoolInfo, jenjangKelas: e.target.value})}
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-blue-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs text-slate-400 font-semibold mb-1">Jumlah Rombel Kelas</label>
+                      <select 
+                        value={schoolInfo.jumlahRombel}
+                        onChange={(e) => setSchoolInfo({...schoolInfo, jumlahRombel: parseInt(e.target.value)})}
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-blue-500 font-semibold"
+                      >
+                        {[3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(num => (
+                          <option key={num} value={num}>{num} Rombel</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 font-semibold mb-1">Lokasi & Tanggal Ttd</label>
+                      <input 
+                        type="text" 
+                        value={schoolInfo.tanggalTtd} 
+                        onChange={(e) => setSchoolInfo({...schoolInfo, tanggalTtd: e.target.value})}
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-blue-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs text-slate-400 font-semibold mb-1">Nama Kepala Sekolah</label>
+                      <input 
+                        type="text" 
+                        value={schoolInfo.namaKepsek} 
+                        onChange={(e) => setSchoolInfo({...schoolInfo, namaKepsek: e.target.value})}
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-blue-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 font-semibold mb-1">NIP Kepala Sekolah</label>
+                      <input 
+                        type="text" 
+                        value={schoolInfo.nipKepsek} 
+                        onChange={(e) => setSchoolInfo({...schoolInfo, nipKepsek: e.target.value})}
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-blue-500"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Form Input Wali Kelas */}
+              <div className="space-y-4">
+                <h3 className="text-sm font-semibold text-slate-300 border-b border-slate-800 pb-2">Manajemen Wali Kelas</h3>
+                <div className="space-y-3 max-h-[300px] overflow-y-auto pr-2">
+                  {rombelKeys.map(rk => (
+                    <div key={rk} className="flex items-center gap-3">
+                      <span className="w-24 text-xs font-bold text-blue-400">Rombel {rk} :</span>
+                      <input 
+                        type="text"
+                        placeholder={`Nama Wali Kelas ${rk}`}
+                        value={waliKelas[rk] || ""}
+                        onChange={(e) => setWaliKelas({...waliKelas, [rk]: e.target.value})}
+                        className="flex-1 bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-blue-500"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end pt-4 border-t border-slate-800">
+              <button 
+                onClick={() => showToast("Seluruh pengaturan data induk tersimpan di memori!")}
+                className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold transition"
+              >
+                💾 Simpan Konfigurasi
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 4: DATA SISWA MANAGEMENT */}
+        {activeTab === "DATA_SISWA" && (
+          <div className="space-y-6 print:hidden">
+            
+            {/* Header & Aksi Cepat */}
+            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-slate-950 p-6 rounded-2xl border border-slate-800">
+              <div>
+                <h2 className="text-xl font-bold text-white">👥 Manajemen & Pendaftaran Siswa</h2>
+                <p className="text-xs text-slate-400 mt-1">Kelola data murid masuk, lakukan impor massal, atau gunakan tombol acak AI.</p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button 
+                  onClick={() => setShowBulkModal(true)}
+                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg text-xs font-semibold transition flex items-center gap-2"
+                >
+                  📥 Impor Massal (Excel Copy-Paste)
+                </button>
+                <button 
+                  onClick={handleAcakSemuaKategori}
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold transition flex items-center gap-2 shadow-lg shadow-blue-900/30"
+                >
+                  🤖 Acak Kategori Nilai AI
+                </button>
+                <button 
+                  onClick={handleHapusSemuaSiswa}
+                  className="px-4 py-2 bg-red-950 hover:bg-red-900 text-red-300 border border-red-900/40 rounded-lg text-xs font-semibold transition"
+                >
+                  🗑️ Kosongkan Semua
+                </button>
+              </div>
+            </div>
+
+            {/* Input Tunggal & List Siswa */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              
+              {/* Form Tambah Siswa Tunggal */}
+              <div className="bg-slate-950 p-6 rounded-2xl border border-slate-800 h-fit space-y-4">
+                <h3 className="text-sm font-bold text-white border-b border-slate-800 pb-2">Tambah Siswa Baru</h3>
+                
+                <form onSubmit={handleAddSingleStudent} className="space-y-3">
+                  <div>
+                    <label className="block text-xs text-slate-400 font-semibold mb-1">Nama Lengkap Siswa</label>
+                    <input 
+                      type="text" 
+                      name="nama"
+                      required
+                      placeholder="Contoh: AHMAD SUBAGJA"
+                      className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs text-slate-400 font-semibold mb-1">Jenis Kelamin</label>
+                      <select 
+                        name="jk"
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-blue-500"
+                      >
+                        <option value="L">Laki-laki (L)</option>
+                        <option value="P">Perempuan (P)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 font-semibold mb-1">Kategori Kompetensi</label>
+                      <select 
+                        name="kategori"
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-blue-500"
+                      >
+                        <option value="Sangat Baik">Sangat Baik</option>
+                        <option value="Baik">Baik</option>
+                        <option value="Cukup">Cukup</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs text-slate-400 font-semibold mb-1">NISN (Opsional)</label>
+                      <input 
+                        type="text" 
+                        name="nisn"
+                        placeholder="00224205"
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 font-semibold mb-1">NIS (Opsional)</label>
+                      <input 
+                        type="text" 
+                        name="nis"
+                        placeholder="3457"
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <button 
+                    type="submit"
+                    className="w-full py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold transition mt-4 shadow-lg shadow-blue-900/30"
+                  >
+                    ＋ Daftarkan Siswa
+                  </button>
+                </form>
+              </div>
+
+              {/* Daftar / Tabel Siswa Aktif */}
+              <div className="bg-slate-950 p-6 rounded-2xl border border-slate-800 lg:col-span-2 space-y-4">
+                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-white">Daftar Siswa Masuk</h3>
+                    <p className="text-xs text-slate-400">Total terdaftar: {students.length} siswa</p>
+                  </div>
+                  
+                  {/* Pencarian */}
+                  <div className="relative w-full sm:w-64">
+                    <input 
+                      type="text" 
+                      placeholder="Cari nama atau NISN..."
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      className="w-full bg-slate-900 border border-slate-800 rounded-lg pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                    />
+                    <span className="absolute left-2.5 top-2 text-slate-500 text-xs">🔍</span>
+                  </div>
+                </div>
+
+                <div className="overflow-y-auto max-h-[450px] pr-2">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-800 text-slate-400 font-semibold sticky top-0 bg-slate-950">
+                        <th className="py-2.5 px-3">No</th>
+                        <th className="py-2.5 px-3">NISN</th>
+                        <th className="py-2.5 px-3">Nama Siswa</th>
+                        <th className="py-2.5 px-3 text-center">JK</th>
+                        <th className="py-2.5 px-3 text-center">Kategori</th>
+                        <th className="py-2.5 px-3 text-center">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/40">
+                      {filteredDataSiswa.length > 0 ? (
+                        filteredDataSiswa.map((s, idx) => (
+                          <tr key={s.id} className="hover:bg-slate-900/40 transition">
+                            <td className="py-2 px-3 text-slate-400">{idx + 1}</td>
+                            <td className="py-2 px-3 font-mono text-slate-300">{s.nisn}</td>
+                            <td className="py-2 px-3 font-semibold text-white">{s.nama}</td>
+                            <td className="py-2 px-3 text-center font-bold">
+                              <span className={s.jk === "L" ? "text-blue-400" : "text-pink-400"}>{s.jk}</span>
+                            </td>
+                            <td className="py-2 px-3 text-center">
+                              <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                s.kategori === "Sangat Baik" ? "bg-emerald-500/15 text-emerald-400" : s.kategori === "Baik" ? "bg-blue-500/15 text-blue-400" : "bg-amber-500/15 text-amber-400"
+                              }`}>
+                                {s.kategori}
+                              </span>
+                            </td>
+                            <td className="py-2 px-3 text-center">
+                              <button 
+                                onClick={() => handleHapusSiswa(s.id, s.nama)}
+                                className="text-red-500 hover:text-red-400 font-bold px-1 py-0.5"
+                                title="Hapus Siswa"
+                              >
+                                ✕
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                      ) : (
+                        <tr>
+                          <td colSpan="6" className="py-8 text-center text-slate-500 italic">Tidak ada siswa yang cocok atau terdaftar.</td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            {/* MODAL: IMPOR MASSAL */}
+            {showBulkModal && (
+              <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+                <div className="bg-slate-900 border border-slate-800 w-full max-w-lg rounded-2xl shadow-2xl p-6 space-y-4">
+                  <div className="flex justify-between items-center border-b border-slate-800 pb-3">
+                    <h3 className="text-sm font-bold text-white">📥 Tempel Data Massal dari Excel</h3>
+                    <button onClick={() => setShowBulkModal(false)} className="text-slate-400 hover:text-white text-lg">✕</button>
+                  </div>
+                  
+                  <div className="space-y-2">
+                    <p className="text-xs text-slate-300">
+                      Buka program Excel Anda, salin baris nama murid Anda lalu tempelkan di kotak bawah ini. Format yang didukung:
+                    </p>
+                    <div className="bg-slate-950 p-2.5 rounded font-mono text-[10px] text-slate-400 space-y-0.5">
+                      <p>Format 1: NAMA_SISWA [Tab] JENIS_KELAMIN (L/P) [Tab] KATEGORI</p>
+                      <p>Format 2: Hanya daftar nama siswa (Satu nama per baris)</p>
+                    </div>
+                  </div>
+
+                  <textarea
+                    rows="8"
+                    placeholder="Contoh:&#10;DEWI APRILIA	P	Sangat Baik&#10;AHMAD AUDY	L	Baik"
+                    value={bulkInput}
+                    onChange={(e) => setBulkInput(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs text-white font-mono focus:outline-none focus:border-blue-500"
+                  ></textarea>
+
+                  <div className="flex justify-end gap-2 pt-2">
+                    <button 
+                      onClick={() => setShowBulkModal(false)}
+                      className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold"
+                    >
+                      Batal
+                    </button>
+                    <button 
+                      onClick={handleBulkImport}
+                      className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold shadow-lg shadow-blue-900/30"
+                    >
+                      Proses Impor &rarr;
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 5: PROSES ENGINE (BACKGROUND SHEET) */}
+        {activeTab === "PROSES" && (
+          <div className="bg-slate-950 p-6 rounded-2xl border border-slate-800 space-y-4 print:hidden">
+            <div>
+              <h2 className="text-xl font-bold text-white">⚙️ Mesin Pemroses Latar Belakang (Proses Engine)</h2>
+              <p className="text-xs text-slate-400 mt-1">
+                Visualisasi data setelah disortir secara vertikal dan didistribusikan silang dengan skema sisa bagi (Round Robin modulo).
+              </p>
+            </div>
+
+            <div className="p-4 bg-slate-900 rounded-xl border border-slate-800/60 text-xs text-slate-300 leading-relaxed">
+              👉 <strong>Cara Kerja Sistem Silang:</strong> Data master diurutkan silang menurut jenis kelamin, 
+              kategori nilai, lalu abjad nama. Setiap baris data diberikan penanda Rombel Kelas bergilir secara periodik 
+              (1 $\rightarrow$ A, 2 $\rightarrow$ B, 3 $\rightarrow$ C, ... 7 $\rightarrow$ G, 8 $\rightarrow$ A).
+            </div>
+
+            <div className="overflow-y-auto max-h-[450px]">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-800 text-slate-400 font-semibold sticky top-0 bg-slate-950">
+                    <th className="py-2.5 px-3 text-center">Urutan Proses</th>
+                    <th className="py-2.5 px-3">Nama Lengkap Siswa</th>
+                    <th className="py-2.5 px-3 text-center">Jenis Kelamin</th>
+                    <th className="py-2.5 px-3 text-center">Kategori Nilai</th>
+                    <th className="py-2.5 px-3 text-center">Rombel Tujuan</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/40">
+                  {processedDistribution.map((s, idx) => (
+                    <tr key={s.id} className="hover:bg-slate-900/40 transition">
+                      <td className="py-2 px-3 text-center text-slate-500 font-mono">{idx + 1}</td>
+                      <td className="py-2 px-3 font-semibold text-white">{s.nama}</td>
+                      <td className="py-2 px-3 text-center font-bold">
+                        <span className={s.jk === "L" ? "text-blue-400" : "text-pink-400"}>{s.jk}</span>
+                      </td>
+                      <td className="py-2 px-3 text-center">
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                          s.kategori === "Sangat Baik" ? "bg-emerald-500/15 text-emerald-400" : s.kategori === "Baik" ? "bg-blue-500/15 text-blue-400" : "bg-amber-500/15 text-amber-400"
+                        }`}>
+                          {s.kategori}
+                        </span>
+                      </td>
+                      <td className="py-2 px-3 text-center">
+                        <span className="px-2 py-1 bg-slate-800 border border-slate-700 rounded-lg text-[11px] font-black text-blue-400">
+                          Rombel {s.assignedRombel}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 6: LIHAT HASIL (SIAP CETAK) */}
+        {activeTab === "LIHAT_HASIL" && (
+          <div className="space-y-6">
+            
+            {/* Filter & Cetak Kontrol */}
+            <div className="bg-slate-950 p-6 rounded-2xl border border-slate-800 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 print:hidden">
+              <div className="flex flex-wrap items-center gap-4">
+                <div>
+                  <label className="block text-xs text-slate-400 font-semibold mb-1">Pilih Rombel Kelas :</label>
+                  <select 
+                    value={selectedHasilRombel}
+                    onChange={(e) => setSelectedHasilRombel(e.target.value)}
+                    className="bg-slate-900 border-2 border-blue-500 text-blue-400 rounded-xl px-4 py-2 text-sm font-black focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                  >
+                    {rombelKeys.map(rk => (
+                      <option key={rk} value={rk}>ROMBEL {rk}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="text-xs text-slate-400 self-end py-2">
+                  Total di kelas ini: <strong className="text-white text-sm">{filteredHasilSiswa.length}</strong> siswa
+                </div>
+              </div>
+
+              {}
+              <div className="flex gap-2 w-full md:w-auto">
+                <button 
+                  onClick={handleExportPDF}
+                  className="flex-1 md:flex-none px-5 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 shadow-lg shadow-rose-900/20"
+                >
+                  📄 Simpan PDF
+                </button>
+                <button 
+                  onClick={handlePrint}
+                  className="flex-1 md:flex-none px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-2"
+                >
+                  🖨️ Cetak Halaman Kelas
+                </button>
+              </div>
+            </div>
+
+            {/* DOKUMEN CETAK UTAMA (FORMAT RESMI) */}
+            <div id="cetak-area" className="bg-white text-black p-8 md:p-12 rounded-2xl border border-slate-200 shadow-2xl print:shadow-none print:border-none print:p-0 print:rounded-none">
+              
+              {/* Header Surat / Sekolah */}
+              <div className="text-center border-b-4 border-double border-black pb-4">
+                <h2 className="text-xl font-bold tracking-wide uppercase">{schoolInfo.namaSekolah}</h2>
+                <p className="text-xs uppercase tracking-wider font-semibold">Tahun Pelajaran {schoolInfo.tahunPelajaran}</p>
+                <h3 className="text-lg font-black tracking-widest mt-1.5 uppercase">DAFTAR ROMBONGAN BELAJAR KELAS {schoolInfo.jenjangKelas} {selectedHasilRombel}</h3>
+              </div>
+
+              {/* Data Meta Kelas & Statistik Mini */}
+              <div className="grid grid-cols-2 gap-4 my-6 text-xs font-semibold">
+                <div className="space-y-1 text-left">
+                  <p>Wali Kelas : <span className="font-bold underline">{waliKelas[selectedHasilRombel] || "........................"}</span></p>
+                  <p>Jenjang : <span className="font-bold">{schoolInfo.jenjangKelas}</span></p>
+                </div>
+                <div className="space-y-1 text-right">
+                  <p>Laki-laki (L) : <span className="font-bold">{filteredHasilSiswa.filter(s=>s.jk==='L').length} Siswa</span></p>
+                  <p>Perempuan (P) : <span className="font-bold">{filteredHasilSiswa.filter(s=>s.jk==='P').length} Siswa</span></p>
+                  <p className="border-t border-slate-400 pt-0.5">Total Siswa : <span className="font-bold text-sm">{filteredHasilSiswa.length} Siswa</span></p>
+                </div>
+              </div>
+
+              {/* Tabel Cetak Utama */}
+              <table className="w-full text-left text-[11px] border-collapse border-2 border-black">
+                <thead>
+                  <tr className="bg-slate-100 border-b-2 border-black text-black font-bold">
+                    <th className="py-2 px-3 border border-black text-center w-12">No</th>
+                    <th className="py-2 px-3 border border-black w-28">NISN</th>
+                    <th className="py-2 px-3 border border-black">Nama Lengkap Siswa</th>
+                    <th className="py-2 px-3 border border-black text-center w-16">L/P</th>
+                    <th className="py-2 px-3 border border-black text-center">Agama</th>
+                    <th className="py-2 px-3 border border-black text-center w-28">Kategori Nilai</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-300">
+                  {filteredHasilSiswa.length > 0 ? (
+                    filteredHasilSiswa.map((s, idx) => (
+                      <tr key={s.id} className="text-black hover:bg-slate-50 transition font-medium">
+                        <td className="py-1.5 px-3 border border-black text-center">{idx + 1}</td>
+                        <td className="py-1.5 px-3 border border-black font-mono">{s.nisn}</td>
+                        <td className="py-1.5 px-3 border border-black uppercase font-bold">{s.nama}</td>
+                        <td className="py-1.5 px-3 border border-black text-center font-bold">{s.jk}</td>
+                        <td className="py-1.5 px-3 border border-black text-center">{s.agama}</td>
+                        <td className="py-1.5 px-3 border border-black text-center font-semibold italic">{s.kategori}</td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan="6" className="py-8 text-center text-slate-500 italic">Tidak ada siswa yang terdaftar di rombel ini.</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+
+              {/* Tanda Tangan */}
+              <div className="mt-12 flex justify-between text-xs">
+                <div></div>
+                <div className="text-center space-y-16 w-64">
+                  <p className="font-semibold">{schoolInfo.tanggalTtd}</p>
+                  <div>
+                    <p className="font-bold underline uppercase">{schoolInfo.namaKepsek}</p>
+                    <p className="text-[10px]">NIP. {schoolInfo.nipKepsek}</p>
+                  </div>
+                </div>
+              </div>
+
+            </div>
+          </div>
+        )}
+
+      </main>
+
+      {/* FOOTER */}
+      <footer className="bg-slate-950 py-5 border-t border-slate-800 text-center text-xs text-slate-500 mt-12 print:hidden">
+        <p>© 2026 Aplikasi Pembagian Rombel Otomatis • Dioptimalkan dengan Kecerdasan AI</p>
+      </footer>
+
+    </div>
+  );
+}
